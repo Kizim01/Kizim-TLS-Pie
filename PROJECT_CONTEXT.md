@@ -11,9 +11,11 @@
 
 ---
 
-## ▶ Restart here (2026-09-23)
+## ▶ Restart here (2026-12-02)
 
-- **Latest commits** (all on `origin/main`, github.com/Kizim01/Kizim-TLS-Pie; exes rebuilt and verified after each):
+- **2026-12-02:** this handbook replaced the 917 KB diary (`4558c36`). The **E57 export was built, tested and then PARKED** by the operator: it lives on branch `park/e57-export` (`e5a94b5`, pushed), is **not on main and not in the exes**, and `pye57` is installed in the dev `.venv` only. See [Open items](#open-items) for the plan agreed from the operator's two briefs.
+- **Exes** are unchanged since 2026-09-23.
+- **Commits before that** (all on `origin/main`, github.com/Kizim01/Kizim-TLS-Pie; exes rebuilt and verified after each):
   - `39d5c2f` makes the export cut walk 12× faster, and `.laz` files are compressed again.
   - `b5327a4` runs the merge on 4 threads and adds **Export for SketchUp**.
   - `e6baddd` makes Export for SketchUp follow the clip box.
@@ -321,6 +323,29 @@
 
 ## Open items
 
+**The plan agreed on 2026-12-02** (from the operator's `lidar-rig-project-brief.md` and `lidar-rig-improvement-brief.md` in their Downloads, and the review of them):
+- **Operator, on site, first:**
+  - the **Disto test**: ten clear openings, 1 to 6 m, in five or six rooms; tabulate scan against Disto, then plot error against distance (a constant is a range offset, a slope is a scale factor);
+  - the **repeatability test**: eight scans of one scene without moving anything.
+
+  These come before any calibration work. The benchmark to beat is Bula et al. 2020 (a VLP-16 rig like this one): 1.23 cm average against tape. Joinery wants about ±3 mm on openings.
+- **Code, next:** **α1 as a reporting check only.** α1 is Bula's test: the 16 lasers each rebuild the room, so their disagreement measures calibration error without targets.
+  - Log the number per scan, with the warm-up time and session date, and change nothing.
+  - What it shows across sessions decides the calibration design:
+    - stable → freeze the intrinsics;
+    - moves with warm-up → a warm-up protocol;
+    - moves between sessions with no pattern → only then a small per-session fit.
+  - Any fit must report each parameter's uncertainty and drop what the room can't observe, and be judged on held-out captures. The 52-parameter self-calibration failed exactly here.
+- **Encoder question:** settle it empirically.
+  - Compare a clockwise sweep against an anticlockwise one; this needs a reverse profile.
+  - Measure the angular closure of the 378° self-overlap, on six to eight repeat scans.
+  - Set the bar at two to three times the spread of those repeats, not at a guessed figure.
+- **Look-alike rooms:** TEASER++ was dropped, because it can't break the ambiguity of rooms that look alike. Better levers:
+  - whole-panorama photo descriptors to choose which station pairs are candidates;
+  - a station-order hint recorded on site.
+- **Dual return:** a one-station trial for the window halo. The decoder already reads the return mode.
+- **E57:** parked on `park/e57-export`, ready to merge if scans need handing to other software. A natural extension is embedding each station's 360 photo with its pose.
+
 **Operator-facing (newest first)**
 1. **The operator's original ask:** compare the SketchUp model's wall dimensions against the cloud, to check how the points are read.
    - SketchUp is reachable (`tools/su.py`).
@@ -370,7 +395,8 @@
 
 One line each, newest first. Full write-ups are in `docs/PROJECT_HISTORY.md`, under the matching "LIVE STATE (2026-09-13, fifty-sixth pass)" PART.
 
-- 2026-09-23: context file streamlined into this handbook; the diary moved to `docs/PROJECT_HISTORY.md`.
+- 2026-12-02 (`e5a94b5`, branch `park/e57-export`, PARKED): E57 export, one scan per station, each in its own frame with its pose. Suite 2275/0 on that branch. A real capture agrees with LAZ to the millimetre on every point. E57 is about 19 B/pt against LAZ's 3.5.
+- 2026-12-02 (`4558c36`): context file streamlined into this handbook; the diary moved to `docs/PROJECT_HISTORY.md`.
 - 2026-09-23 (`e6baddd`): Export for SketchUp follows the clip box.
 - 2026-09-23 (`b5327a4`): merge on 4 threads, 335 → 177 s for 6 captures, byte-identical; Export for SketchUp at a 1 cm grid.
 - 2026-09-23 (`39d5c2f`): the cut walk tests only what each cut could change, 353 → 30 s per capture with identical output. `.laz` is compressed again: the 08-28 to 09-23 ".laz" files were plain LAS at 26 B/pt.
