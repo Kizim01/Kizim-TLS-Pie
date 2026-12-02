@@ -13,7 +13,7 @@
 
 ## ▶ Restart here (2026-12-02)
 
-- **2026-12-02:** this handbook replaced the 917 KB diary (`4558c36`). The **E57 export was built, tested and then PARKED** by the operator: it lives on branch `park/e57-export` (`e5a94b5`, pushed), is **not on main and not in the exes**, and `pye57` is installed in the dev `.venv` only. See [Open items](#open-items) for the plan agreed from the operator's two briefs.
+- **2026-12-02:** this handbook replaced the 917 KB diary (`4558c36`). The **E57 export was built, tested and then PARKED** by the operator: it lives on branch `park/e57-export` (`0c9a107`, pushed; reversion-audited, five breaks each caught by name), is **not on main and not in the exes**, and `pye57` is installed in the dev `.venv` only. See [Open items](#open-items) for the plan agreed from the operator's two briefs.
 - **Exes** are unchanged since 2026-09-23.
 - **Commits before that** (all on `origin/main`, github.com/Kizim01/Kizim-TLS-Pie; exes rebuilt and verified after each):
   - `39d5c2f` makes the export cut walk 12× faster, and `.laz` files are compressed again.
@@ -395,7 +395,7 @@
 
 One line each, newest first. Full write-ups are in `docs/PROJECT_HISTORY.md`, under the matching "LIVE STATE (2026-09-13, fifty-sixth pass)" PART.
 
-- 2026-12-02 (`e5a94b5`, branch `park/e57-export`, PARKED): E57 export, one scan per station, each in its own frame with its pose. Suite 2275/0 on that branch. A real capture agrees with LAZ to the millimetre on every point. E57 is about 19 B/pt against LAZ's 3.5.
+- 2026-12-02 (`e5a94b5` + `0c9a107`, branch `park/e57-export`, PARKED): E57 export, one scan per station, each in its own frame with its pose. Suite 2275/0 on that branch; reversion audit 5 of 5 caught by name. A real capture agrees with LAZ to the millimetre on every point. E57 is about 19 B/pt against LAZ's 3.5.
 - 2026-12-02 (`4558c36`): context file streamlined into this handbook; the diary moved to `docs/PROJECT_HISTORY.md`.
 - 2026-09-23 (`e6baddd`): Export for SketchUp follows the clip box.
 - 2026-09-23 (`b5327a4`): merge on 4 threads, 335 → 177 s for 6 captures, byte-identical; Export for SketchUp at a 1 cm grid.
