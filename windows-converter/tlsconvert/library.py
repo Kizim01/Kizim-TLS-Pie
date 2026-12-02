@@ -125,6 +125,38 @@ def _read_las(path, buf, progress=None):
     return total
 
 
+def _read_e57(path, buf, progress=None):
+    """Every scan of an E57, each placed by its own pose -- the merged cloud
+    `export.E57Writer` keeps as separate stations."""
+    import pye57
+
+    total = 0
+    with pye57.E57(path) as e57:
+        counts = [int(e57.get_header(i).point_count)
+                  for i in range(e57.scan_count)]
+        for i in range(e57.scan_count):
+            fields = e57.get_header(i).point_fields
+            colour = all(c in fields
+                         for c in ("colorRed", "colorGreen", "colorBlue"))
+            data = e57.read_scan(i, colors=colour,
+                                 intensity="intensity" in fields,
+                                 ignore_missing_fields=True)
+            xyz = np.column_stack([data["cartesianX"], data["cartesianY"],
+                                   data["cartesianZ"]]).astype(np.float32)
+            if colour:
+                rgb = np.column_stack([data["colorRed"], data["colorGreen"],
+                                       data["colorBlue"]]).astype(np.uint8)
+            else:
+                refl = np.clip(data.get("intensity",
+                                        np.full(len(xyz), 128)), 0, 255)
+                rgb = export.intensity_to_grey(refl)
+            buf.add(xyz, rgb)
+            total += len(xyz)
+            if progress:
+                progress(total, sum(counts))
+    return total
+
+
 def _read_ply(path, buf, progress=None):
     """Binary little-endian PLY of the shape `export.PlyWriter` writes."""
     with open(path, "rb") as handle:
@@ -183,6 +215,8 @@ def read_cloud(path, max_points=viewer.DEFAULT_VIEW_MAX, progress=None):
     buf = viewer.ViewerBuffer(max_points=max_points)
     if path.lower().endswith(".ply"):
         total = _read_ply(path, buf, progress)
+    elif path.lower().endswith(".e57"):
+        total = _read_e57(path, buf, progress)
     else:
         total = _read_las(path, buf, progress)
     xyz, rgb = buf.arrays()

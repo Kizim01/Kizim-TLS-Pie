@@ -71,7 +71,7 @@ PREVIEW_SUFFIX = ".camera_preview.png"
 
 #: The point-cloud formats a manifest goes beside. A drawing (.dxf) is not a
 #: point cloud and gets none.
-CLOUD_EXTS = (".las", ".laz", ".ply")
+CLOUD_EXTS = (".las", ".laz", ".ply", ".e57")
 
 CSV_COLUMNS = ("camera_id", "camera_name", "image_path", "x", "y", "z",
                "units", "coordinate_frame", "position_status",
@@ -586,6 +586,13 @@ def _frame_block(level, frame_id, cloud_ext, las_header=None):
     elif cloud_ext == ".ply":
         block["file_format_note"] = ("PLY float32 x, y, z in metres, no "
                                      "offset")
+    elif cloud_ext == ".e57":
+        block["file_format_note"] = (
+            "E57 holds one scan per station: each scan's points are in that "
+            "station's own frame, and its pose (rotation quaternion w,x,y,z "
+            "and translation) carries them into export coordinates. Readers "
+            "that apply poses give export coordinates; the cameras here are "
+            "already in export coordinates.")
     return block
 
 

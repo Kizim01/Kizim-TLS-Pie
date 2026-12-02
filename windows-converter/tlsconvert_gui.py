@@ -157,7 +157,7 @@ class App:
                                             padx=6, pady=6)
         self.fmt = tk.StringVar(value="las")
         ttk.Combobox(opts, textvariable=self.fmt, width=6, state="readonly",
-                     values=("las", "laz", "ply")).grid(row=0, column=1,
+                     values=("las", "laz", "e57", "ply")).grid(row=0, column=1,
                                                         sticky="w")
 
         ttk.Label(opts, text="Detail").grid(row=0, column=2, sticky="e",

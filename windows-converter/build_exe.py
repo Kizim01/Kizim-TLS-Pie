@@ -127,6 +127,10 @@ def main(argv=None):
                "--name", name,
                "--hidden-import", "laspy",
                "--hidden-import", "lazrs",
+               # E57: a compiled extension that ships its own xerces DLL,
+               # so collected whole; pyquaternion is its pure-Python helper.
+               "--collect-all", "pye57",
+               "--hidden-import", "pyquaternion",
                # Nothing here draws, plots or tabulates. Excluding these costs
                # nothing and keeps the executable from quietly absorbing them
                # if they ever appear in the build environment.

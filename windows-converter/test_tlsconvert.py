@@ -690,7 +690,7 @@ check("LAS point format has both colour and intensity",
       las.header.point_format.id == 2, las.header.point_format.id)
 
 try:
-    export.writer_for(os.path.join(tmp, "a.e57"))
+    export.writer_for(os.path.join(tmp, "a.xyz"))
     check("an unsupported format is refused", False)
 except ValueError as exc:
     check("an unsupported format is refused with advice",
@@ -3264,6 +3264,166 @@ check("merge_workers: never more than the captures, nor half the cores, "
       and pipeline.merge_workers(20, cores=16) == pipeline.MERGE_WORKERS
       and pipeline.merge_workers(20, cores=4) == 2
       and pipeline.merge_workers(20, cores=1) == 1)
+
+
+# --- ⭐ E57: one scan per station, each in its own frame with its pose ------
+#
+# 2026-12-02. What would be wrong and still look fine: points filed under the
+# wrong station (a threaded merge finishing out of order), a pose that is the
+# inverse of the right one (every station mirrored about its tripod, and the
+# merged cloud still correct in a reader that ignores poses), or a lean / level
+# convention re-derived here and disagreeing with `apply`.
+print("\nE57: one scan per station, each in its own frame with its pose")
+import tempfile as _e57tmp
+from tlsconvert import manifest  # noqa: E402
+try:
+    import pye57 as _pye57
+except Exception as _exc:                                  # noqa: BLE001
+    _pye57 = None
+    check("pye57 is installed, so E57 can be written", False, _exc)
+if _pye57 is not None:
+    from pyquaternion import Quaternion as _Quat
+    _e57_rng = np.random.default_rng(57)
+    _e57_lean = registration.Lean(pitch_deg=1.7, roll_deg=-2.3)
+    _e57_setup = registration.Setup(dx=4.2, dy=-1.5, dz=0.3, yaw_deg=131.0)
+    _e57_level = registration.Level(normal=(0.02, -0.01, 1.0),
+                                    pivot=(1.0, 2.0, 0.5), heading_deg=17.0,
+                                    origin=(3.0, -2.0, 0.25))
+    _e57_p = _e57_rng.uniform(-8, 8, (500, 3))
+    _e57_R, _e57_t = export.rigid_pose(_e57_lean, _e57_setup, _e57_level)
+    check("a station's pose is the lean, the setup and the level exactly as "
+          "the export applies them",
+          np.allclose(_e57_p @ _e57_R.T + _e57_t,
+                      _e57_level.apply(_e57_setup.apply(
+                          _e57_lean.apply(_e57_p))), atol=1e-9)
+          and np.allclose(_e57_R.T @ _e57_R, np.eye(3), atol=1e-12)
+          and abs(np.linalg.det(_e57_R) - 1.0) < 1e-12)
+    check("...and nothing at all is the identity",
+          all(np.allclose(a, b) for a, b in zip(
+              export.rigid_pose(None, registration.Setup(), None),
+              (np.eye(3), np.zeros(3)))))
+    _e57_qok = True
+    for _ in range(200):
+        _q = _e57_rng.normal(size=4)
+        _M = _Quat(_q / np.linalg.norm(_q)).rotation_matrix
+        _back = export.quaternion_wxyz(_M)
+        _e57_qok &= (np.allclose(_Quat(_back).rotation_matrix, _M,
+                                 atol=1e-12) and _back[0] >= 0)
+    for _M in (np.diag([1.0, -1.0, -1.0]), np.diag([-1.0, 1.0, -1.0]),
+               np.diag([-1.0, -1.0, 1.0]), np.eye(3)):     # half turns
+        _e57_qok &= np.allclose(
+            _Quat(export.quaternion_wxyz(_M)).rotation_matrix, _M, atol=1e-12)
+    check("the quaternion written is the rotation, in E57's w,x,y,z order, "
+          "half turns included", _e57_qok)
+
+    _e57_dir = _e57tmp.mkdtemp(prefix="tlspie_e57_")
+    _e57_path = os.path.join(_e57_dir, "job.e57")
+    check("an .e57 destination gets the station-keeping writer",
+          type(export.writer_for(os.path.join(_e57_dir, "probe.e57")))
+          .__name__ == "E57Writer")
+    for _f in os.listdir(_e57_dir):
+        try:
+            os.remove(os.path.join(_e57_dir, _f))
+        except OSError:
+            pass
+
+    # Six captures through the REAL merge and the REAL writer, convert
+    # stubbed to finish last-first (as above) and to write each capture's own
+    # points already placed by its setup -- which is what convert hands on.
+    _e57_local = [_e57_rng.uniform(-6, 6, (50 + 10 * i, 3)) for i in range(6)]
+    _e57_setups = [{"x_m": 3.0 * i, "y_m": -1.0 * i, "z_m": 0.1 * i,
+                    "yaw_deg": 40.0 * i} for i in range(6)]
+
+    def _e57_convert(path, out_path, writer=None, setup=None, **kw):
+        i = int(os.path.basename(path).split(".")[0])
+        time.sleep(0.03 * (6 - i))
+        xyz = setup.apply(_e57_local[i]) if setup is not None else _e57_local[i]
+        writer.write(xyz, np.full((len(xyz), 3), 40 * i, np.uint8),
+                     intensity=np.full(len(xyz), i + 1, np.uint8))
+        return {"points": len(xyz), "i": i}
+
+    try:
+        pipeline.convert = _e57_convert
+        _e57_info = pipeline.merge(_mt_caps, _e57_path, setups=_e57_setups,
+                                   workers=4)
+    finally:
+        pipeline.convert = _real_convert
+    check("the merge wrote the file, and no .part is left beside it",
+          os.path.isfile(_e57_path)
+          and not os.path.exists(_e57_path + export.PART_EXT)
+          and _e57_info["points"] == sum(len(x) for x in _e57_local))
+    with _pye57.E57(_e57_path) as _e57_f:
+        _e57_n = _e57_f.scan_count
+        _e57_heads = [_e57_f.get_header(i) for i in range(_e57_n)]
+        _e57_names = [h["name"].value() for h in _e57_heads]
+        # read while the file is open: a closed one answers a pose of zero
+        _e57_moves = [h.translation for h in _e57_heads]
+        _e57_own = [_e57_f.read_scan(i, transform=False, colors=True,
+                                     intensity=True, ignore_missing_fields=True)
+                    for i in range(_e57_n)]
+        _e57_glob = [_e57_f.read_scan(i, transform=True,
+                                     ignore_missing_fields=True)
+                     for i in range(_e57_n)]
+    check("one scan per capture, named for it, in capture order -- however "
+          "the threads finished", _e57_names == [str(i) for i in range(6)],
+          _e57_names)
+
+    def _xyz(d):
+        return np.column_stack([d["cartesianX"], d["cartesianY"],
+                                d["cartesianZ"]])
+
+    check("each scan holds its OWN capture's points, in that station's frame",
+          all(np.allclose(_xyz(_e57_own[i]), _e57_local[i], atol=2e-5)
+              for i in range(6)))
+    check("...and its pose puts them where the merged LAS would have them",
+          all(np.allclose(_xyz(_e57_glob[i]),
+                          registration.Setup.from_dict(_e57_setups[i])
+                          .apply(_e57_local[i]), atol=5e-5)
+              for i in range(6)))
+    check("the pose's translation is the tripod's place",
+          all(np.allclose(m, [3.0 * i, -1.0 * i, 0.1 * i])
+              for i, m in enumerate(_e57_moves)), _e57_moves)
+    check("colour and the reflectivity byte survive, per station",
+          all((_e57_own[i]["colorRed"] == 40 * i).all()
+              and np.allclose(_e57_own[i]["intensity"], i + 1)
+              for i in range(6)))
+    _e57_xyz, _e57_rgb, _e57_total = library.read_cloud(_e57_path,
+                                                        max_points=10 ** 6)
+    _e57_all = np.vstack([registration.Setup.from_dict(_e57_setups[i])
+                          .apply(_e57_local[i]) for i in range(6)])
+    check("the program reads an E57 back as the placed, merged cloud (the "
+          "camera manifest's re-import check depends on it)",
+          _e57_total == len(_e57_all)
+          and np.allclose(np.sort(_e57_xyz, axis=0),
+                          np.sort(_e57_all, axis=0), atol=5e-5))
+    check("the camera manifest goes beside an E57 like any point cloud",
+          ".e57" in manifest.CLOUD_EXTS)
+
+    _e57_w = export.writer_for(os.path.join(_e57_dir, "refused.e57"))
+    _e57_w.begin_scan("a", np.eye(3), np.zeros(3))
+    _e57_w.write(np.ones((4, 3)), np.zeros((4, 3), np.uint8))
+    _e57_w.close(keep=False)
+    check("a refused E57 leaves neither the file nor its .part",
+          not os.path.exists(os.path.join(_e57_dir, "refused.e57"))
+          and not os.path.exists(os.path.join(_e57_dir, "refused.e57"
+                                              + export.PART_EXT)))
+    _e57_w = export.writer_for(os.path.join(_e57_dir, "gap.e57"))
+    _e57_w.begin_scan("cut away entirely")
+    _e57_w.begin_scan("b", np.eye(3), np.array([1.0, 2.0, 3.0]))
+    _e57_w.write(np.ones((3, 3)), np.zeros((3, 3), np.uint8))
+    _e57_w.close()
+    with _pye57.E57(os.path.join(_e57_dir, "gap.e57")) as _e57_f:
+        check("a station every cut removed writes no empty scan",
+              _e57_f.scan_count == 1
+              and _e57_f.get_header(0)["name"].value() == "b")
+    import shutil as _e57_sh
+    _e57_sh.rmtree(_e57_dir, ignore_errors=True)
+from tlsconvert import desktop as _e57_desk, manifest  # noqa: E402
+_e57_fmt = [a for a in _cli56.build_parser()._actions
+            if "--format" in a.option_strings][0]
+check("E57 is offered wherever a format is chosen: the CLI and the save "
+      "dialog", "e57" in _e57_fmt.choices
+      and any("*.e57" in f for f in _e57_desk.CLOUD_FILTERS))
 
 
 # --- the return strength reaching the page ----------------------------------

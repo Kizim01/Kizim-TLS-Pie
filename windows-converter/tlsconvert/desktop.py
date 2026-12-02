@@ -139,9 +139,11 @@ PROJECT_FILTERS = ("TLS Pie project (*.tlspie)", "All files (*.*)")
 #: ⛔ THE ORDER IS THE RECOMMENDATION. LAZ first because it is the same points
 #: as LAS in a third of the space and every reader that takes one takes the
 #: other; PLY last because it is the one anything will open when nothing else
-#: will. These are the three `export.writer_for` can actually write, and a
-#: filter offering a fourth would be a dialog that leads to an error message.
+#: will; E57 before it because it keeps the stations apart. These are the
+#: four `export.writer_for` can actually write, and a filter offering a fifth
+#: would be a dialog that leads to an error message.
 CLOUD_FILTERS = ("LAZ point cloud (*.laz)", "LAS point cloud (*.las)",
+                 "E57 point cloud with stations (*.e57)",
                  "PLY point cloud (*.ply)", "All files (*.*)")
 
 

@@ -2,18 +2,20 @@
 """
 Streaming writers for the formats SketchUp Studio's Scan Essentials imports.
 
-FORMAT CHOICE, AND WHY NOT E57 YET
-----------------------------------
+FORMAT CHOICE
+-------------
 Scan Essentials reads E57, LAS/LAZ and PLY. LAS is the primary target here: it
 is trivially well specified, laspy writes it incrementally, and it opens far
 beyond SketchUp -- CloudCompare, ReCap, QGIS, Cyclone. PLY is carried too
 because it costs almost nothing: the points are already xyz plus a byte, which
 is a short ASCII header away from being a valid PLY.
 
-E57 is deliberately absent. Its real advantage over LAS is recording the scan
-POSITION of each setup so several can live in one file, and that only earns its
-complexity once registration exists. Adding it now would be carrying the format
-without the feature that justifies it.
+⭐ E57 (2026-12-02) IS THE ONE THAT KEEPS THE STATIONS APART. It was held back
+until registration existed, because its real advantage over LAS is a POSE PER
+SCAN: several setups in one file, each with its points in its own instrument
+frame and the transform that places it. Registration exists now, so an E57
+from here is a multi-station file the way the rest of the industry expects to
+receive one -- see `E57Writer`.
 
 ⭐ EVERY POINT GETS AN RGB, ALWAYS. With no photo the colour is grey derived
 from reflectivity. That is not padding: a viewer handed a cloud with no colour
@@ -192,6 +194,141 @@ class LasWriter:
         _finish(self._part, self.path, keep)
 
 
+def rigid_pose(*steps):
+    """
+    (R, t) of the rigid motion made by applying `steps` in order -- each an
+    object with `apply(xyz)` and `is_identity()`, or None.
+
+    ⭐ READ OFF THE TRANSFORMS THEMSELVES, NOT REBUILT FROM THEIR NUMBERS. A
+    Lean, a Setup and a Level each carry their own conventions (bank is
+    Ry(-roll), the level turns about a pivot and then shifts, the setup turns
+    about +Z before it moves); a second derivation of the matrix here would be
+    a second place for every one of those to be got wrong. Pushing the origin
+    and the three unit vectors through the very `apply` the export uses gives
+    the same motion exactly, because every one of them is rigid.
+    """
+    pts = np.vstack([np.zeros(3), np.eye(3)]).astype(np.float64)
+    for step in steps:
+        if step is not None and not step.is_identity():
+            pts = np.asarray(step.apply(pts), dtype=np.float64)
+    t = pts[0].copy()
+    R = (pts[1:] - t).T          # column j is where unit vector j went
+    return R, t
+
+
+def quaternion_wxyz(R):
+    """Unit quaternion (w, x, y, z) of a rotation matrix -- E57's order."""
+    R = np.asarray(R, dtype=np.float64)
+    tr = R[0, 0] + R[1, 1] + R[2, 2]
+    if tr > 0:
+        s = 2.0 * np.sqrt(tr + 1.0)
+        q = [0.25 * s, (R[2, 1] - R[1, 2]) / s,
+             (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s]
+    elif R[0, 0] > R[1, 1] and R[0, 0] > R[2, 2]:
+        s = 2.0 * np.sqrt(1.0 + R[0, 0] - R[1, 1] - R[2, 2])
+        q = [(R[2, 1] - R[1, 2]) / s, 0.25 * s,
+             (R[0, 1] + R[1, 0]) / s, (R[0, 2] + R[2, 0]) / s]
+    elif R[1, 1] > R[2, 2]:
+        s = 2.0 * np.sqrt(1.0 + R[1, 1] - R[0, 0] - R[2, 2])
+        q = [(R[0, 2] - R[2, 0]) / s, (R[0, 1] + R[1, 0]) / s,
+             0.25 * s, (R[1, 2] + R[2, 1]) / s]
+    else:
+        s = 2.0 * np.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1])
+        q = [(R[1, 0] - R[0, 1]) / s, (R[0, 2] + R[2, 0]) / s,
+             (R[1, 2] + R[2, 1]) / s, 0.25 * s]
+    q = np.array(q)
+    q /= np.linalg.norm(q)
+    return q if q[0] >= 0 else -q
+
+
+class E57Writer:
+    """
+    E57, ONE SCAN PER STATION, each in its own frame with its own pose.
+
+    Points reach every writer already in the export's frame -- `convert` has
+    applied the lean, the placement and the level before it writes. Here they
+    are taken BACK into the station's frame with the inverse of that same
+    rigid motion (`begin_scan`), and the motion itself is written as the
+    scan's pose. A reader that applies poses -- CloudCompare, ReCap, Scan
+    Essentials, pye57's own `read_scan` -- gets the merged cloud exactly as
+    LAS would hold it; one that shows stations gets them where the tripods
+    stood. ⭐ The local frame is also the precise one: the library stores
+    single-precision coordinates, and a station's own points sit within its
+    range of its origin rather than wherever the job's origin happens to be.
+
+    ⚠ NOT STREAMED. pye57 writes a scan in one call, so each station is held
+    until the next one starts -- one capture's points at a time, the same
+    bound the threaded merge already lives within.
+
+    The cuts, the cleans and the thinning are exactly the LAS export's: this
+    writer sees the same stream. A capture that every cut removed writes no
+    scan at all rather than an empty one.
+    """
+
+    ext = ".e57"
+
+    def __init__(self, path, comment=""):
+        import pye57
+        self.path = path
+        self.count = 0
+        self.scans = 0
+        self._comment = _ascii(comment)
+        self._part = path + PART_EXT
+        self._e57 = pye57.E57(self._part, mode="w")
+        self._scan = None
+
+    def begin_scan(self, name, R=None, t=None):
+        """Every point written from here on belongs to station `name`, whose
+        own frame is carried into the export's by `p_out = R @ p + t`."""
+        self._flush()
+        R = np.eye(3) if R is None else np.asarray(R, dtype=np.float64)
+        t = np.zeros(3) if t is None else np.asarray(t, dtype=np.float64)
+        self._scan = {"name": _ascii(name) or "Scan %d" % (self.scans + 1),
+                      "R": R, "t": t, "chunks": []}
+
+    def write(self, xyz, rgb, intensity=None):
+        n = xyz.shape[0]
+        if n == 0:
+            return
+        if self._scan is None:
+            self.begin_scan(None)
+        s = self._scan
+        # row-wise R^T (p - t): the inverse of a rigid motion
+        local = (np.asarray(xyz, dtype=np.float64) - s["t"]) @ s["R"]
+        refl = (np.zeros(n, dtype=np.uint8) if intensity is None
+                else np.asarray(intensity, dtype=np.uint8))
+        s["chunks"].append((local, np.asarray(rgb, dtype=np.uint8), refl))
+        self.count += n
+
+    def _flush(self):
+        s, self._scan = self._scan, None
+        if not s or not s["chunks"]:
+            return
+        local = np.concatenate([c[0] for c in s["chunks"]])
+        rgb = np.concatenate([c[1] for c in s["chunks"]])
+        refl = np.concatenate([c[2] for c in s["chunks"]])
+        s["chunks"].clear()
+        data = {"cartesianX": local[:, 0], "cartesianY": local[:, 1],
+                "cartesianZ": local[:, 2],
+                # the reflectivity byte, as the sensor reported it
+                "intensity": refl.astype(np.float64),
+                "colorRed": rgb[:, 0], "colorGreen": rgb[:, 1],
+                "colorBlue": rgb[:, 2]}
+        self._e57.write_scan_raw(data, name=s["name"],
+                                 rotation=quaternion_wxyz(s["R"]),
+                                 translation=s["t"])
+        self.scans += 1
+
+    def close(self, keep=True):
+        try:
+            if keep:
+                self._flush()
+        finally:
+            self._scan = None
+            self._e57.close()
+        _finish(self._part, self.path, keep)
+
+
 #: How hard to try before deciding the destination is really being held.
 #: ⭐ SIZED FOR THE HOLDER THAT LETS GO, NOT THE ONE THAT DOES NOT. Windows
 #: hands out brief locks nobody chose -- the Explorer preview pane on the
@@ -285,6 +422,8 @@ def writer_for(path, comment="", **kw):
         return PlyWriter(path, comment=comment)
     if ext in (".las", ".laz"):
         return LasWriter(path, comment=comment)
+    if ext == ".e57":
+        return E57Writer(path, comment=comment)
     if ext == ".dxf":
         # ⭐ NOT A POINT FORMAT AT ALL, and it is in this factory anyway
         # because it is fed by exactly the same stream. `convert` and `merge`
@@ -294,7 +433,7 @@ def writer_for(path, comment="", **kw):
         # those to be applied -- or forgotten.
         return drawing.DrawingWriter(path, comment=comment, **kw)
     raise ValueError(
-        "Unsupported output format %r. Use .las, .laz or .ply for a point "
-        "cloud -- these are what SketchUp's Scan Essentials imports -- or "
+        "Unsupported output format %r. Use .las, .laz, .e57 or .ply for a "
+        "point cloud -- these are what SketchUp's Scan Essentials imports -- or "
         ".dxf for a dimensioned drawing, which is what 3ds Max and AutoCAD "
         "open without ReCap." % ext)

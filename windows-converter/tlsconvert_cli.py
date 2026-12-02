@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Convert TLS-Pie captures to LAS/LAZ/PLY.
+Convert TLS-Pie captures to LAS/LAZ/E57/PLY.
 
     python tlsconvert_cli.py SCAN.pcap
     python tlsconvert_cli.py SCAN.pcap -o out.las --voxel 0.02
@@ -64,7 +64,7 @@ def build_parser():
                    help="output path (single input only; default: beside the "
                         "capture)")
     p.add_argument("-f", "--format", default="las",
-                   choices=("las", "laz", "ply"),
+                   choices=("las", "laz", "e57", "ply"),
                    help="output format (default: las)")
     p.add_argument("--voxel", type=float, default=0.0,
                    help="voxel edge in metres. THIS is the density control. "

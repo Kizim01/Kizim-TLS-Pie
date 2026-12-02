@@ -1247,6 +1247,8 @@ def convert(pcap_path, out_path, voxel_m=0.0, budget=None,
     # where it stood -- free space is cast FROM the instrument. `merge` does
     # the same for its list; without this the single-capture path would export
     # a drawing with no room outline and nothing to say why.
+    if own_writer:
+        _begin_station(writer, pcap_path, lean, setup, level)
     if hasattr(writer, "tripods") and not writer.tripods and setup is not None:
         eye = np.array([[setup.dx, setup.dy, setup.dz]], dtype=float)
         if level is not None and not level.is_identity():
@@ -1455,6 +1457,19 @@ def convert(pcap_path, out_path, voxel_m=0.0, budget=None,
     }
 
 
+def _begin_station(writer, path, lean, setup, level):
+    """
+    Tell a writer that keeps stations apart (E57) that `path`'s points start
+    here, and how its own frame sits in the export's: the same lean, setup
+    and level `convert` is about to apply, in that order. Writers that make
+    one cloud of everything have no `begin_scan` and are left alone.
+    """
+    if not hasattr(writer, "begin_scan"):
+        return
+    R, t = export.rigid_pose(lean, setup, level)
+    writer.begin_scan(os.path.splitext(os.path.basename(path))[0], R, t)
+
+
 def solve_setups(captures, per_laser_azimuth=rig.DEFAULT_PER_LASER_AZIMUTH,
                  progress=None):
     """
@@ -1630,6 +1645,13 @@ def merge(captures, out_path, setups=None, progress=None, edit=None, writer_kw=N
     n = len(captures)
     workers = merge_workers(n) if workers is None else max(1, int(workers))
 
+    def station(i):
+        # ⭐ JUST BEFORE capture i's points reach the writer, in either path
+        # below -- so a writer keeping stations apart files each point under
+        # the capture that produced it, whatever order the threads finish.
+        _begin_station(writer, captures[i],
+                       leans[i] if i < len(leans) else None, setups[i], level)
+
     def one(i, into):
         path, setup = captures[i], setups[i]
         # ⭐ EACH CAPTURE GETS ONLY THE CUTS THAT NAME IT, plus the ones
@@ -1660,6 +1682,7 @@ def merge(captures, out_path, setups=None, progress=None, edit=None, writer_kw=N
             for i in range(n):
                 if progress:
                     progress("converting %s" % os.path.basename(captures[i]))
+                station(i)
                 parts.append(one(i, sink))
         else:
             from concurrent.futures import ThreadPoolExecutor
@@ -1686,6 +1709,7 @@ def merge(captures, out_path, setups=None, progress=None, edit=None, writer_kw=N
                 if progress:
                     progress("converting %s" % os.path.basename(captures[i]))
                 info, got = ahead.pop(i).result()
+                station(i)
                 got.replay(sink)
                 parts.append(info)
         finished = True
