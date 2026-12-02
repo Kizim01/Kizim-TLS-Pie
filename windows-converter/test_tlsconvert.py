@@ -3373,27 +3373,38 @@ if _pye57 is not None:
                                 d["cartesianZ"]])
 
     check("each scan holds its OWN capture's points, in that station's frame",
-          all(np.allclose(_xyz(_e57_own[i]), _e57_local[i], atol=2e-5)
-              for i in range(6)))
+          len(_e57_own) == 6
+          and all(_xyz(_e57_own[i]).shape == _e57_local[i].shape
+                  and np.allclose(_xyz(_e57_own[i]), _e57_local[i], atol=2e-5)
+                  for i in range(6)))
     check("...and its pose puts them where the merged LAS would have them",
-          all(np.allclose(_xyz(_e57_glob[i]),
+          len(_e57_glob) == 6
+          and all(_xyz(_e57_glob[i]).shape == _e57_local[i].shape
+                  and np.allclose(_xyz(_e57_glob[i]),
                           registration.Setup.from_dict(_e57_setups[i])
                           .apply(_e57_local[i]), atol=5e-5)
               for i in range(6)))
     check("the pose's translation is the tripod's place",
-          all(np.allclose(m, [3.0 * i, -1.0 * i, 0.1 * i])
-              for i, m in enumerate(_e57_moves)), _e57_moves)
+          len(_e57_moves) == 6
+          and all(np.allclose(m, [3.0 * i, -1.0 * i, 0.1 * i])
+                  for i, m in enumerate(_e57_moves)), _e57_moves)
     check("colour and the reflectivity byte survive, per station",
-          all((_e57_own[i]["colorRed"] == 40 * i).all()
+          len(_e57_own) == 6
+          and all(len(_e57_own[i]["colorRed"]) == len(_e57_local[i])
+                  and (_e57_own[i]["colorRed"] == 40 * i).all()
               and np.allclose(_e57_own[i]["intensity"], i + 1)
               for i in range(6)))
-    _e57_xyz, _e57_rgb, _e57_total = library.read_cloud(_e57_path,
-                                                        max_points=10 ** 6)
+    try:
+        _e57_xyz, _e57_rgb, _e57_total = library.read_cloud(
+            _e57_path, max_points=10 ** 6)
+    except Exception as _exc:                              # noqa: BLE001
+        _e57_xyz, _e57_total = None, _exc     # fail by name, not crash
     _e57_all = np.vstack([registration.Setup.from_dict(_e57_setups[i])
                           .apply(_e57_local[i]) for i in range(6)])
     check("the program reads an E57 back as the placed, merged cloud (the "
           "camera manifest's re-import check depends on it)",
-          _e57_total == len(_e57_all)
+          _e57_xyz is not None and _e57_total == len(_e57_all)
+          and _e57_xyz.shape == _e57_all.shape
           and np.allclose(np.sort(_e57_xyz, axis=0),
                           np.sort(_e57_all, axis=0), atol=5e-5))
     check("the camera manifest goes beside an E57 like any point cloud",
